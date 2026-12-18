@@ -1,5 +1,7 @@
 """Unit tests for cooperbench.runner.coop module."""
 
+from datetime import datetime
+
 import pytest
 
 from cooperbench.runner.coop import _extract_conversation, _message_timestamp_key
@@ -123,6 +125,32 @@ class TestSortDoesNotCrashOnMixedTimestampTypes:
     )
     def test_nonfinite_timestamp_falls_back_to_zero(self, timestamp):
         assert _message_timestamp_key({"timestamp": timestamp}) == 0.0
+
+    @pytest.mark.parametrize("timestamp", [10**10000, -(10**10000)], ids=["huge-int", "huge-negative-int"])
+    def test_integer_too_large_for_float_falls_back_to_zero(self, timestamp):
+        """JSON integers have no size limit, but ``float()`` raises OverflowError on them."""
+        assert _message_timestamp_key({"timestamp": timestamp}) == 0.0
+
+    @pytest.mark.parametrize("error", [OverflowError, ValueError, OSError])
+    def test_iso_timestamp_outside_platform_range_falls_back_to_zero(self, monkeypatch, error):
+        """``datetime.timestamp()`` can raise for a valid ISO string; which one depends on the platform."""
+
+        class _OutOfRange(datetime):
+            def timestamp(self):
+                raise error("out of range")
+
+        monkeypatch.setattr("cooperbench.runner.coop.datetime", _OutOfRange)
+        assert _message_timestamp_key({"timestamp": "0001-01-01T00:00:00"}) == 0.0
+
+    def test_extreme_timestamps_do_not_abort_the_sort(self):
+        conversation = [
+            {"message": "later", "timestamp": 2.0},
+            {"message": "huge", "timestamp": 10**10000},
+            {"message": "year-one", "timestamp": "0001-01-01T00:00:00"},
+        ]
+        sorted_msgs = self._sort_like_production(conversation)
+        assert sorted_msgs[-1]["message"] == "later"
+        assert len(sorted_msgs) == 3
 
     def test_nonfinite_timestamps_keep_stable_missing_group_in_mixed_sort(self):
         conversation = [

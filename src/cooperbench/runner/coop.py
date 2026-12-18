@@ -31,7 +31,7 @@ def _message_timestamp_key(msg: dict) -> float:
     ``agent{fid}_traj.json`` was written, leaving callers with no structured
     output to evaluate.
 
-    Missing, non-finite, or unparseable values stay ``0.0``. Do not invent a timestamp
+    Missing, non-finite, out-of-range, or unparseable values stay ``0.0``. Do not invent a timestamp
     for a historical record that never had one. ``Z`` is accepted on
     Python 3.10, whose ``fromisoformat`` rejects that suffix.
     """
@@ -39,7 +39,10 @@ def _message_timestamp_key(msg: dict) -> float:
     if ts is None or isinstance(ts, bool):
         return 0.0
     if isinstance(ts, (int, float)):
-        value = float(ts)
+        try:
+            value = float(ts)
+        except OverflowError:  # an int past float's range, which JSON allows
+            return 0.0
         return value if math.isfinite(value) else 0.0
     if not isinstance(ts, str):
         return 0.0
@@ -52,10 +55,11 @@ def _message_timestamp_key(msg: dict) -> float:
     except ValueError:
         pass
     try:
-        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
-    except ValueError:
+        # ``timestamp()`` raises too: a naive year 1 or 9999 can leave the
+        # platform's range once converted from local time.
+        return datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
+    except (ValueError, OverflowError, OSError):
         return 0.0
-    return parsed.timestamp()
 
 
 def execute_coop(
